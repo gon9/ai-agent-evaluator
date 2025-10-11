@@ -1,0 +1,93 @@
+# ============================================
+# Stage 1: Builder - ビルド専用ステージ
+# ============================================
+FROM python:3.12-slim AS builder
+
+# 環境変数設定
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    UV_SYSTEM_PYTHON=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
+# ビルドツールは不要（pure Pythonパッケージのみ使用）
+# numpy/pandasなどは既にビルド済みwheelを使用
+
+# uvをインストール
+RUN pip install --no-cache-dir uv
+
+# 作業ディレクトリ設定
+WORKDIR /app
+
+# 依存関係ファイルのみコピー（キャッシュ最適化）
+COPY pyproject.toml .python-version ./
+
+# 依存関係のみインストール（ソースコードなし）
+# これによりpyproject.toml変更時のみ再ビルド
+RUN uv pip install --system \
+    pydantic>=2.0.0 \
+    openai>=1.0.0 \
+    anthropic>=0.25.0 \
+    pandas>=2.0.0 \
+    numpy>=1.24.0 \
+    rich>=13.0.0 \
+    jinja2>=3.1.0 \
+    pytest>=7.0.0 \
+    pytest-asyncio>=0.21.0 \
+    python-dotenv>=1.0.0 \
+    tiktoken>=0.5.0 \
+    jsonschema>=4.0.0 \
+    "langfuse>=2.50.0,<3.0.0" \
+    opentelemetry-api>=1.20.0 \
+    opentelemetry-sdk>=1.20.0 \
+    opentelemetry-instrumentation-openai>=0.20.0
+
+# ソースコードをコピー
+COPY src/ ./src/
+COPY examples/ ./examples/
+
+# ============================================
+# Stage 2: Runtime - 実行専用ステージ（軽量）
+# ============================================
+FROM python:3.12-slim AS runtime
+
+# メタデータ
+LABEL maintainer="gon9a.chan@gmail.com"
+LABEL description="AI Agent Evaluator - Lightweight Production Image"
+LABEL version="0.2.0"
+
+# 環境変数設定
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONPATH=/app \
+    UV_SYSTEM_PYTHON=1
+
+# ランタイムに追加の依存関係は不要
+# python:3.12-slimに全て含まれている
+
+# 作業ディレクトリ
+WORKDIR /app
+
+# Builderステージからインストール済みパッケージをコピー
+COPY --from=builder /usr/local/lib/python3.12/site-packages /usr/local/lib/python3.12/site-packages
+COPY --from=builder /usr/local/bin /usr/local/bin
+
+# アプリケーションコードのみコピー
+COPY --from=builder /app/src ./src
+COPY --from=builder /app/examples ./examples
+
+# 評価結果ディレクトリ作成
+RUN mkdir -p /app/evaluation_results && \
+    chmod 777 /app/evaluation_results
+
+# 非rootユーザーで実行（セキュリティ向上）
+RUN useradd -m -u 1000 appuser && \
+    chown -R appuser:appuser /app
+USER appuser
+
+# ヘルスチェック（オプション）
+HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
+    CMD python -c "import sys; sys.exit(0)" || exit 1
+
+# デフォルトコマンド
+CMD ["python", "-m", "examples.run_evaluation"]

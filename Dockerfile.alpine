@@ -1,0 +1,103 @@
+# ============================================
+# Alpine版 - 最軽量（上級者向け）
+# ============================================
+# 注意: Alpine Linuxはmusl libcを使用するため、
+# 一部のPythonパッケージで互換性問題が発生する可能性あり
+# ============================================
+
+# ============================================
+# Stage 1: Builder
+# ============================================
+FROM python:3.12-alpine AS builder
+
+# 環境変数
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    UV_SYSTEM_PYTHON=1 \
+    PIP_NO_CACHE_DIR=1
+
+# ビルド依存関係（Alpine用）
+RUN apk add --no-cache \
+    gcc \
+    g++ \
+    musl-dev \
+    libffi-dev \
+    openssl-dev \
+    cargo \
+    rust \
+    postgresql-dev
+
+# uvインストール
+RUN pip install --no-cache-dir uv
+
+WORKDIR /app
+
+# 依存関係ファイル
+COPY pyproject.toml .python-version ./
+
+# 依存関係インストール
+RUN uv pip install --system \
+    pydantic>=2.0.0 \
+    openai>=1.0.0 \
+    anthropic>=0.25.0 \
+    pandas>=2.0.0 \
+    numpy>=1.24.0 \
+    rich>=13.0.0 \
+    jinja2>=3.1.0 \
+    pytest>=7.0.0 \
+    pytest-asyncio>=0.21.0 \
+    python-dotenv>=1.0.0 \
+    tiktoken>=0.5.0 \
+    jsonschema>=4.0.0 \
+    "langfuse>=2.50.0,<3.0.0" \
+    opentelemetry-api>=1.20.0 \
+    opentelemetry-sdk>=1.20.0 \
+    opentelemetry-instrumentation-openai>=0.20.0
+
+# ソースコピー
+COPY src/ ./src/
+COPY examples/ ./examples/
+
+# ============================================
+# Stage 2: Runtime
+# ============================================
+FROM python:3.12-alpine AS runtime
+
+LABEL maintainer="gon9a.chan@gmail.com"
+LABEL description="AI Agent Evaluator - Ultra Lightweight Alpine Image"
+LABEL version="0.2.0-alpine"
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONPATH=/app
+
+# ランタイム依存関係のみ
+RUN apk add --no-cache \
+    ca-certificates \
+    libstdc++ \
+    libffi \
+    openssl \
+    postgresql-libs
+
+WORKDIR /app
+
+# Builderからコピー
+COPY --from=builder /usr/local/lib/python3.12/site-packages /usr/local/lib/python3.12/site-packages
+COPY --from=builder /usr/local/bin /usr/local/bin
+COPY --from=builder /app/src ./src
+COPY --from=builder /app/examples ./examples
+
+# ディレクトリ作成
+RUN mkdir -p /app/evaluation_results && \
+    chmod 777 /app/evaluation_results
+
+# 非rootユーザー
+RUN adduser -D -u 1000 appuser && \
+    chown -R appuser:appuser /app
+USER appuser
+
+# ヘルスチェック
+HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
+    CMD python -c "import sys; sys.exit(0)" || exit 1
+
+CMD ["python", "-m", "examples.run_evaluation"]

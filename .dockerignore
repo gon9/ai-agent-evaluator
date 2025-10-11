@@ -1,0 +1,39 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+*.egg-info/
+dist/
+build/
+
+# Virtual environments
+.venv
+venv/
+ENV/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+
+# Git
+.git/
+.gitignore
+
+# Evaluation results
+evaluation_results/
+
+# Tests
+tests/
+.pytest_cache/
+
+# Documentation
+docs/
+
+# Environment
+.env
+
+# OS
+.DS_Store
